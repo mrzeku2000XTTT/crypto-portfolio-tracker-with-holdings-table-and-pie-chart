@@ -46,6 +46,14 @@ export default function useWallet() {
       setError(e && e.message ? e.message : 'Failed to subscribe to wallet.');
     }
 
+    // Auto-connect on mount: loads a saved wallet or creates one so the
+    // receive address and QR are available immediately.
+    (async () => {
+      try {
+        if (kit.connect) await kit.connect();
+      } catch (e) { /* surfaced via error state on manual connect */ }
+    })();
+
     loadPrice();
     const priceTimer = setInterval(loadPrice, 60000);
 
@@ -82,8 +90,27 @@ export default function useWallet() {
   const exportMnemonic = useCallback(() => run((k) => k.exportMnemonic()), [run]);
   const exportPrivateKey = useCallback(() => run((k) => k.exportPrivateKey()), [run]);
   const getTransactions = useCallback(() => run((k) => k.getTransactions()), [run]);
-  const receiveQR = useCallback((amt) => run((k) => k.receiveQR(amt)), [run]);
-  const receiveURI = useCallback(() => run((k) => k.receiveURI()), [run]);
+
+  // Receive helpers: thin wrappers that never throw unhandled; the kit may
+  // accept an optional amount to embed in the QR / URI.
+  const receiveQR = useCallback(async (amt) => {
+    const kit = getKit();
+    if (!kit || !kit.receiveQR) throw new Error('QR generation not available.');
+    return kit.receiveQR(amt);
+  }, []);
+
+  const receiveURI = useCallback(async (amt) => {
+    const kit = getKit();
+    if (!kit || !kit.receiveURI) throw new Error('Payment URI not available.');
+    return kit.receiveURI(amt);
+  }, []);
+
+  const refreshBalance = useCallback(async () => {
+    const kit = getKit();
+    if (kit && kit.refreshBalance) {
+      try { await kit.refreshBalance(); } catch (e) { /* ignore transient refresh errors */ }
+    }
+  }, []);
 
   const isValidAddress = useCallback((a) => {
     const kit = getKit();
@@ -97,32 +124,35 @@ export default function useWallet() {
     try { return kit.explorerUrl(txId); } catch (e) { return '#'; }
   }, []);
 
-  const refresh = useCallback(async () => {
-    const kit = getKit();
-    if (kit && kit.refreshBalance) {
-      try { await kit.refreshBalance(); } catch (e) { /* ignore */ }
-    }
-    await loadPrice();
-  }, [loadPrice]);
+  const bal = Number(state.balance) || 0;
+  const usd = bal * (Number(price) || 0);
 
   return {
+    // raw state object (consumed by App's child components)
     state,
+    // flattened convenience fields per shared contract
+    address: state.address,
+    balance: bal,
+    usd,
+    connected: !!state.connected,
+    mode: state.mode,
     price,
     loading,
     error,
+    receiveQR,
+    receiveURI,
+    refreshBalance,
+    refresh: refreshBalance,
+    send,
     connect,
     createWallet,
     importWallet,
-    send,
     disconnect,
     forget,
     exportMnemonic,
     exportPrivateKey,
     getTransactions,
-    receiveQR,
-    receiveURI,
     isValidAddress,
     explorerUrl,
-    refresh,
   };
 }
